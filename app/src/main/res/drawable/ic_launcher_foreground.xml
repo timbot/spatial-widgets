@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Top-left wide widget card -->
+    <path
+        android:fillColor="#60A5FA"
+        android:pathData="M24,26 C24,22.7 26.7,20 30,20 L58,20 C61.3,20 64,22.7 64,26 L64,46 C64,49.3 61.3,52 58,52 L30,52 C26.7,52 24,49.3 24,46 Z" />
+    <!-- Top-right small widget card -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M70,26 C70,22.7 72.7,20 76,20 L78,20 C81.3,20 84,22.7 84,26 L84,46 C84,49.3 81.3,52 78,52 L76,52 C72.7,52 70,49.3 70,46 Z" />
+    <!-- Bottom-left small widget card -->
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M24,64 C24,60.7 26.7,58 30,58 L44,58 C47.3,58 50,60.7 50,64 L50,82 C50,85.3 47.3,88 44,88 L30,88 C26.7,88 24,85.3 24,82 Z" />
+    <!-- Bottom-right wide widget card -->
+    <path
+        android:fillColor="#F472B6"
+        android:pathData="M56,64 C56,60.7 58.7,58 62,58 L78,58 C81.3,58 84,60.7 84,64 L84,82 C84,85.3 81.3,88 78,88 L62,88 C58.7,88 56,85.3 56,82 Z" />
+</vector>
