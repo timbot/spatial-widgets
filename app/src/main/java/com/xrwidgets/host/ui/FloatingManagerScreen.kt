@@ -346,6 +346,36 @@ private fun SettingsPanel(
                 )
             }
 
+            if (settings.autoOpenOnLaunch) {
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hide manager after auto-restore",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Closes this window once widgets start opening. Reopen anytime from the app launcher or any widget's ••• menu.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.autoHideManagerAfterRestore,
+                        onCheckedChange = { checked ->
+                            onUpdate { it.copy(autoHideManagerAfterRestore = checked) }
+                        }
+                    )
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
 
             Text(

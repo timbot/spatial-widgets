@@ -1,11 +1,8 @@
 package com.xrwidgets.host
 
-import android.app.ActivityOptions
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
-import android.graphics.Rect
-import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -21,7 +18,6 @@ import com.xrwidgets.host.model.WidgetItem
 import com.xrwidgets.host.ui.FloatingManagerScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val controller: WidgetHostController
@@ -102,7 +98,10 @@ class MainActivity : ComponentActivity() {
         if (toOpen.isEmpty()) return
 
         Log.i(TAG, "Auto-restoring ${toOpen.size} floating widget(s) on launch")
-        launchWidgetsStaggered(toOpen)
+        launchWidgetsStaggered(
+            items = toOpen,
+            closeManagerAfterLaunch = controller.settings.value.autoHideManagerAfterRestore
+        )
     }
 
     private fun openAllClosedWidgets() {
@@ -111,14 +110,27 @@ class MainActivity : ComponentActivity() {
         }
         if (toOpen.isEmpty()) return
         Log.i(TAG, "Opening ${toOpen.size} closed floating widget(s)")
-        launchWidgetsStaggered(toOpen)
+        launchWidgetsStaggered(items = toOpen, closeManagerAfterLaunch = false)
     }
 
-    private fun launchWidgetsStaggered(items: List<WidgetItem>) {
+    private fun launchWidgetsStaggered(
+        items: List<WidgetItem>,
+        closeManagerAfterLaunch: Boolean = false
+    ) {
+        if (items.isEmpty()) return
         lifecycleScope.launch {
-            items.forEachIndexed { idx, item ->
-                if (idx > 0) delay(200L)
-                openFloatingWidgetWindow(item)
+            // Brief settle pause so MainActivity is positioned in Home Space before spawning
+            // the first adjacent window, which then chains the rest via FLAG_ACTIVITY_LAUNCH_ADJACENT.
+            delay(300L)
+            val first = items.first()
+            val remainingIds = items.drop(1).map { it.appWidgetId }
+            WidgetWindowActivity.launchWidget(this@MainActivity, first, remainingIds)
+            if (closeManagerAfterLaunch) {
+                delay(500L)
+                if (!isFinishing && !isDestroyed) {
+                    Log.i(TAG, "Auto-hiding manager window after starting floating widget restore")
+                    finish()
+                }
             }
         }
     }
@@ -213,25 +225,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openFloatingWidgetWindow(item: WidgetItem) {
-        val intent = Intent(this, WidgetWindowActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse("xrwidget://widget/${item.appWidgetId}")
-            putExtra(WidgetWindowActivity.EXTRA_APPWIDGET_ID, item.appWidgetId)
-            putExtra(WidgetWindowActivity.EXTRA_WIDGET_LABEL, item.label)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
-        }
-        val density = resources.displayMetrics.density
-        val widthPx = ((item.widthDp + 24) * density).roundToInt().coerceIn(320, 1500)
-        val heightPx = ((item.heightDp + 24) * density).roundToInt().coerceIn(240, 1200)
-        val options = ActivityOptions.makeBasic()
-            .setLaunchBounds(Rect(0, 0, widthPx, heightPx))
-            .toBundle()
-        try {
-            startActivity(intent, options)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch floating widget window", e)
-            statusBanner.value = "Could not open floating window: ${e.message}"
-        }
+        WidgetWindowActivity.launchWidget(this, item)
     }
 
     private fun clearPending() {

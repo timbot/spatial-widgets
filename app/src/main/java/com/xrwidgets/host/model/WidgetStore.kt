@@ -24,6 +24,7 @@ class WidgetStore(context: Context) {
             val settings = if (settingsJson != null) {
                 AppSettings(
                     autoOpenOnLaunch = settingsJson.optBoolean("autoOpenOnLaunch", true),
+                    autoHideManagerAfterRestore = settingsJson.optBoolean("autoHideManagerAfterRestore", false),
                     defaultBackdropLevel = settingsJson.optDouble("defaultBackdropLevel", 0.0)
                         .toFloat()
                         .coerceIn(0f, 1f)
@@ -65,6 +66,7 @@ class WidgetStore(context: Context) {
                 "settings",
                 JSONObject().apply {
                     put("autoOpenOnLaunch", settings.autoOpenOnLaunch)
+                    put("autoHideManagerAfterRestore", settings.autoHideManagerAfterRestore)
                     put("defaultBackdropLevel", settings.defaultBackdropLevel.toDouble())
                 }
             )

@@ -78,7 +78,12 @@ class WidgetHostController(private val appContext: Context) {
     private val _refreshEpochs = MutableStateFlow<Map<Int, Int>>(emptyMap())
     val refreshEpochs: StateFlow<Map<Int, Int>> = _refreshEpochs.asStateFlow()
 
-    private val floatingActivityCloser = ConcurrentHashMap<Int, () -> Unit>()
+    private data class FloatingWindowHandle(
+        val close: () -> Unit,
+        val onWidgetIdChanged: (Int) -> Unit
+    )
+
+    private val floatingHandles = ConcurrentHashMap<Int, FloatingWindowHandle>()
     private val appIconCache = ConcurrentHashMap<String, Drawable>()
     private val nudgedWidgetIds = ConcurrentHashMap.newKeySet<Int>()
     private val refreshNonce = java.util.concurrent.atomic.AtomicInteger(1)
@@ -186,24 +191,28 @@ class WidgetHostController(private val appContext: Context) {
         }
     }
 
-    fun registerFloatingWindow(appWidgetId: Int, closeAction: () -> Unit) {
-        floatingActivityCloser[appWidgetId] = closeAction
+    fun registerFloatingWindow(
+        appWidgetId: Int,
+        closeAction: () -> Unit,
+        onWidgetIdChanged: (Int) -> Unit = {}
+    ) {
+        floatingHandles[appWidgetId] = FloatingWindowHandle(closeAction, onWidgetIdChanged)
         _floatingWindowIds.update { it + appWidgetId }
     }
 
     fun unregisterFloatingWindow(appWidgetId: Int) {
-        floatingActivityCloser.remove(appWidgetId)
+        floatingHandles.remove(appWidgetId)
         _floatingWindowIds.update { it - appWidgetId }
     }
 
     fun closeFloatingWindow(appWidgetId: Int) {
-        floatingActivityCloser.remove(appWidgetId)?.invoke()
+        floatingHandles.remove(appWidgetId)?.close?.invoke()
         _floatingWindowIds.update { it - appWidgetId }
     }
 
     fun closeAllFloatingWindows() {
-        val closers = floatingActivityCloser.values.toList()
-        floatingActivityCloser.clear()
+        val closers = floatingHandles.values.map { it.close }
+        floatingHandles.clear()
         _floatingWindowIds.value = emptySet()
         closers.forEach { it.invoke() }
     }
@@ -440,24 +449,101 @@ class WidgetHostController(private val appContext: Context) {
     }
 
     /**
-     * Nudges restored widgets once per process launch (e.g. after reboot or reinstall) so providers
-     * that don't persist RemoteViews across restarts wake up automatically.
+     * For non-configurable widgets (info.configure == null), some 3P providers (e.g., Wyze
+     * EventListWidget) only fetch fresh RemoteViews data on ACTION_APPWIDGET_UPDATE—a protected
+     * broadcast that only AppWidgetService can send on bind/boot/periodic timer.
+     *
+     * When silent bind permission is available (e.g. via grantbind), rebinding a fresh widget ID
+     * after deleting the old ID causes AppWidgetService to deliver a genuine ACTION_APPWIDGET_UPDATE
+     * while preserving the widget's saved size, backdrop, order, and live 3D window placement.
      */
-    fun nudgeWidgetOncePerSession(appWidgetId: Int) {
-        if (nudgedWidgetIds.add(appWidgetId)) {
-            requestProviderUpdate(appWidgetId)
+    @Synchronized
+    fun rebindIfNonConfigurable(oldWidgetId: Int): Int {
+        ensureListening()
+        val info = appWidgetManager.getAppWidgetInfo(oldWidgetId) ?: return oldWidgetId
+        if (info.configure != null) return oldWidgetId
+
+        // Verify silent bind is permitted BEFORE deleting oldWidgetId.
+        val probeId = appWidgetHost.allocateAppWidgetId()
+        val probeBound = try {
+            appWidgetManager.bindAppWidgetIdIfAllowed(probeId, info.profile, info.provider, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Silent rebind probe failed for id=$oldWidgetId: ${e.message}")
+            false
         }
+        if (!probeBound) {
+            cancelPendingWidgetId(probeId)
+            return oldWidgetId
+        }
+
+        // Delete BOTH oldWidgetId and probeId first so any provider onDeleted() cleanup runs
+        // BEFORE the fresh bind triggers onUpdate([freshId]).
+        cancelPendingWidgetId(oldWidgetId)
+        cancelPendingWidgetId(probeId)
+
+        val freshId = appWidgetHost.allocateAppWidgetId()
+        val freshBound = try {
+            appWidgetManager.bindAppWidgetIdIfAllowed(freshId, info.profile, info.provider, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Fresh bind failed during rebind for ${info.provider.flattenToShortString()}", e)
+            false
+        }
+        if (!freshBound) {
+            cancelPendingWidgetId(freshId)
+            return oldWidgetId
+        }
+
+        _widgets.update { list ->
+            list.map { item ->
+                if (item.appWidgetId == oldWidgetId) item.copy(appWidgetId = freshId) else item
+            }
+        }
+        val handle = floatingHandles.remove(oldWidgetId)
+        if (handle != null) {
+            floatingHandles[freshId] = handle
+            _floatingWindowIds.update { (it - oldWidgetId) + freshId }
+            handle.onWidgetIdChanged(freshId)
+        }
+        nudgedWidgetIds.remove(oldWidgetId)
+        nudgedWidgetIds.add(freshId)
+        _refreshEpochs.update { it - oldWidgetId }
+        persist()
+
+        Log.i(
+            TAG,
+            "Rebound non-configurable widget $oldWidgetId -> $freshId (${info.provider.flattenToShortString()})"
+        )
+        return freshId
     }
 
     /**
-     * Manually refreshes a widget by asking its provider to push fresh RemoteViews and cleanly
-     * recreating its AppWidgetHostView so any RemoteViewsAdapter/RemoteViewsService rebinds.
+     * Prepares a restored widget once per process launch so frozen or cache-cleared 3P providers
+     * wake up with fresh RemoteViews automatically. Returns the active appWidgetId (which may be
+     * newly rebound for non-configurable widgets).
+     */
+    fun prepareWidgetForSession(appWidgetId: Int): Int {
+        if (appWidgetId in nudgedWidgetIds) return appWidgetId
+        val resolvedId = rebindIfNonConfigurable(appWidgetId)
+        if (resolvedId == appWidgetId) {
+            nudgedWidgetIds.add(appWidgetId)
+            requestProviderUpdate(appWidgetId)
+        }
+        return resolvedId
+    }
+
+    /**
+     * Manually refreshes a widget. Non-configurable widgets silently rebind to trigger a genuine
+     * system ACTION_APPWIDGET_UPDATE; configurable widgets send an options refresh and recreate
+     * their AppWidgetHostView so RemoteViewsService/RemoteViewsAdapter rebinds cleanly.
      */
     fun refreshWidget(appWidgetId: Int) {
         ensureListening()
-        requestProviderUpdate(appWidgetId)
-        _refreshEpochs.update { map ->
-            map + (appWidgetId to ((map[appWidgetId] ?: 0) + 1))
+        val reboundId = rebindIfNonConfigurable(appWidgetId)
+        if (reboundId == appWidgetId) {
+            requestProviderUpdate(appWidgetId)
+            _refreshEpochs.update { map ->
+                map + (appWidgetId to ((map[appWidgetId] ?: 0) + 1))
+            }
         }
     }
 
@@ -516,13 +602,13 @@ class WidgetHostController(private val appContext: Context) {
         persist()
 
         // Some 3P providers clear shared widget state in onDeleted() even when sibling widgets
-        // of the same provider remain active; nudge remaining siblings so they recover immediately.
+        // of the same provider remain active; refresh remaining siblings so they recover immediately.
         if (removed != null) {
-            val remainingSibling = _widgets.value.firstOrNull {
+            val remainingSiblings = _widgets.value.filter {
                 it.providerPackage == removed.providerPackage && it.providerClass == removed.providerClass
             }
-            if (remainingSibling != null) {
-                requestProviderUpdate(remainingSibling.appWidgetId)
+            remainingSiblings.forEach { sibling ->
+                refreshWidget(sibling.appWidgetId)
             }
         }
     }

@@ -18,6 +18,7 @@ data class WidgetItem(
 
 data class AppSettings(
     val autoOpenOnLaunch: Boolean = true,
+    val autoHideManagerAfterRestore: Boolean = false,
     val defaultBackdropLevel: Float = 0f
 )
 

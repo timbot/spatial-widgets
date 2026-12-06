@@ -14,9 +14,9 @@ Android XR's Home Space lets you arrange 2D Android apps around your room, but i
 
 - **Floating-first workflow:** Adding any 1P or 3P widget immediately opens it in an independent Android XR Home Space panel (`FLAG_ACTIVITY_NEW_DOCUMENT`).
 - **Floating Widgets Manager:** Clean overview of all saved widgets with live **Floating / Closed** status, one-tap **Float / Focus / Close**, **Open All / Close All**, **Refresh**, **Configure**, and **Delete** controls.
-- **Auto-restore on launch:** Pinned widgets automatically reopen when you launch Spatial Widgets (configurable per widget and globally).
+- **Auto-restore with side-by-side fan-out:** Pinned widgets automatically reopen on launch via chained `FLAG_ACTIVITY_LAUNCH_ADJACENT` placement so they fan out instead of stacking, with an optional setting to hide the manager window once widgets open (reopen anytime from the app launcher or any widget's `•••` menu).
 - **Remembers window size:** Resizing a floating widget dynamically updates responsive widget layouts (`updateAppWidgetSize`) and persists your preferred `width × height` for the next launch.
-- **Optical see-through mode:** Defaults to pure black (`#000000`), which emits zero light on additive micro-OLED XR optics (such as XReal Aura) so only the widget floats in mid-air. Cycle per-widget backdrops between *See-Through Black*, *Subtle Glass*, and *Dark Slate* via the top-right `•••` pill.
+- **Optical see-through mode:** Defaults to pure black (`#000000`), which emits zero light on additive micro-OLED XR optics (such as XReal Aura) so only the widget floats in mid-air. The subtle top-right `•••` pill auto-fades after 3 seconds of idle and lets you cycle per-widget backdrops (*See-Through Black*, *Subtle Glass*, *Dark Slate*), refresh, configure, or jump back to the manager.
 - **Searchable, app-grouped widget picker:** Browse installed widgets by app with icons, cell sizes, descriptions, and previews.
 - **Reliable collection/list widgets:** Creates fresh Activity-bound `AppWidgetHostView` instances per window, keeps `AppWidgetHost` listening across window focus changes, and supports on-demand + cold-start provider refresh nudges for lazy/frozen 3P widgets.
 
