@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Refresh
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -86,16 +88,18 @@ class WidgetWindowActivity : ComponentActivity() {
 
         // Ensure AppWidgetHost is actively listening BEFORE composing the AppWidgetHostView,
         // and wake up / rebind non-configurable widgets once on cold restore.
+        val docUri = intent.data ?: Uri.parse("xrwidget://widget/$initialId")
         controller.acquireListening()
-        val resolvedId = controller.prepareWidgetForSession(initialId)
-        activeWidgetId = resolvedId
+        activeWidgetId = initialId
         controller.registerFloatingWindow(
-            appWidgetId = resolvedId,
+            appWidgetId = initialId,
+            documentUri = docUri,
             closeAction = { finish() },
             onWidgetIdChanged = { newId ->
                 runOnUiThread { activeWidgetId = newId }
             }
         )
+        controller.prepareWidgetForSession(initialId)
         setTaskDescription(ActivityManager.TaskDescription.Builder().setLabel(label).build())
 
         scheduleNextChainedLaunch(intent)
@@ -117,9 +121,15 @@ class WidgetWindowActivity : ComponentActivity() {
                         .map { it[currentWidgetId] ?: 0 }
                         .distinctUntilChanged()
                 }
+                val isForceRefreshingFlow = remember(currentWidgetId) {
+                    controller.forceRefreshingIds
+                        .map { currentWidgetId in it }
+                        .distinctUntilChanged()
+                }
 
                 val backdropLevel by backdropFlow.collectAsState(initial = defaultBackdrop)
                 val refreshEpoch by refreshEpochFlow.collectAsState(initial = 0)
+                val isForceRefreshing by isForceRefreshingFlow.collectAsState(initial = false)
                 var showControls by remember { mutableStateOf(false) }
                 var pillDimmed by remember { mutableStateOf(false) }
 
@@ -196,6 +206,43 @@ class WidgetWindowActivity : ComponentActivity() {
                                     contentDescription = "Refresh Widget",
                                     modifier = Modifier.size(16.dp)
                                 )
+                            }
+
+                            if (controller.canForceRefresh(currentWidgetId)) {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        showControls = false
+                                        controller.forceRefreshWidget(currentWidgetId) { updatedId ->
+                                            controller.getWidget(updatedId)?.let { item ->
+                                                launchWidget(
+                                                    context = applicationContext,
+                                                    item = item,
+                                                    overrideDocumentUri = controller.getActiveDocumentUri(updatedId)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    enabled = !isForceRefreshing,
+                                    modifier = Modifier.size(34.dp),
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = Color(0xDD1E293B),
+                                        contentColor = Color(0xFFFBBF24)
+                                    )
+                                ) {
+                                    if (isForceRefreshing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color(0xFFFBBF24)
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Default.Bolt,
+                                            contentDescription = "Force Refresh (Wake App & Rebind)",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             if (controller.isReconfigurable(currentWidgetId)) {
@@ -362,11 +409,12 @@ class WidgetWindowActivity : ComponentActivity() {
         fun launchWidget(
             context: Context,
             item: WidgetItem,
-            remainingQueue: List<Int> = emptyList()
+            remainingQueue: List<Int> = emptyList(),
+            overrideDocumentUri: Uri? = null
         ) {
             val intent = Intent(context, WidgetWindowActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
-                data = Uri.parse("xrwidget://widget/${item.appWidgetId}")
+                data = overrideDocumentUri ?: Uri.parse("xrwidget://widget/${item.appWidgetId}")
                 putExtra(EXTRA_APPWIDGET_ID, item.appWidgetId)
                 putExtra(EXTRA_WIDGET_LABEL, item.label)
                 if (remainingQueue.isNotEmpty()) {

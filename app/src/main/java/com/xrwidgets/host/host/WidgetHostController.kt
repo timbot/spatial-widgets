@@ -19,10 +19,15 @@ import com.xrwidgets.host.model.AppWidgetGroup
 import com.xrwidgets.host.model.ProviderEntry
 import com.xrwidgets.host.model.WidgetItem
 import com.xrwidgets.host.model.WidgetStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -78,7 +83,13 @@ class WidgetHostController(private val appContext: Context) {
     private val _refreshEpochs = MutableStateFlow<Map<Int, Int>>(emptyMap())
     val refreshEpochs: StateFlow<Map<Int, Int>> = _refreshEpochs.asStateFlow()
 
+    private val _forceRefreshingIds = MutableStateFlow<Set<Int>>(emptySet())
+    val forceRefreshingIds: StateFlow<Set<Int>> = _forceRefreshingIds.asStateFlow()
+
+    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private data class FloatingWindowHandle(
+        val documentUri: android.net.Uri,
         val close: () -> Unit,
         val onWidgetIdChanged: (Int) -> Unit
     )
@@ -193,11 +204,16 @@ class WidgetHostController(private val appContext: Context) {
 
     fun registerFloatingWindow(
         appWidgetId: Int,
+        documentUri: android.net.Uri,
         closeAction: () -> Unit,
         onWidgetIdChanged: (Int) -> Unit = {}
     ) {
-        floatingHandles[appWidgetId] = FloatingWindowHandle(closeAction, onWidgetIdChanged)
+        floatingHandles[appWidgetId] = FloatingWindowHandle(documentUri, closeAction, onWidgetIdChanged)
         _floatingWindowIds.update { it + appWidgetId }
+    }
+
+    fun getActiveDocumentUri(appWidgetId: Int): android.net.Uri? {
+        return floatingHandles[appWidgetId]?.documentUri
     }
 
     fun unregisterFloatingWindow(appWidgetId: Int) {
@@ -453,12 +469,12 @@ class WidgetHostController(private val appContext: Context) {
      * EventListWidget) only fetch fresh RemoteViews data on ACTION_APPWIDGET_UPDATE—a protected
      * broadcast that only AppWidgetService can send on bind/boot/periodic timer.
      *
-     * When silent bind permission is available (e.g. via grantbind), rebinding a fresh widget ID
-     * after deleting the old ID causes AppWidgetService to deliver a genuine ACTION_APPWIDGET_UPDATE
-     * while preserving the widget's saved size, backdrop, order, and live 3D window placement.
+     * When silent bind permission is available (e.g. via grantbind), this deletes the old widget
+     * ID, waits briefly so any provider onDeleted() cleanup completes cleanly, then binds a fresh
+     * widget ID so AppWidgetService delivers a genuine ACTION_APPWIDGET_UPDATE—preserving saved
+     * size, backdrop, order, and live 3D window placement.
      */
-    @Synchronized
-    fun rebindIfNonConfigurable(oldWidgetId: Int): Int {
+    suspend fun rebindIfNonConfigurable(oldWidgetId: Int): Int {
         ensureListening()
         val info = appWidgetManager.getAppWidgetInfo(oldWidgetId) ?: return oldWidgetId
         if (info.configure != null) return oldWidgetId
@@ -476,10 +492,11 @@ class WidgetHostController(private val appContext: Context) {
             return oldWidgetId
         }
 
-        // Delete BOTH oldWidgetId and probeId first so any provider onDeleted() cleanup runs
-        // BEFORE the fresh bind triggers onUpdate([freshId]).
+        // Delete BOTH oldWidgetId and probeId first, then wait briefly so asynchronous
+        // ACTION_APPWIDGET_DELETED / provider cleanup finishes BEFORE onUpdate([freshId]) fires.
         cancelPendingWidgetId(oldWidgetId)
         cancelPendingWidgetId(probeId)
+        delay(450L)
 
         val freshId = appWidgetHost.allocateAppWidgetId()
         val freshBound = try {
@@ -518,17 +535,16 @@ class WidgetHostController(private val appContext: Context) {
 
     /**
      * Prepares a restored widget once per process launch so frozen or cache-cleared 3P providers
-     * wake up with fresh RemoteViews automatically. Returns the active appWidgetId (which may be
-     * newly rebound for non-configurable widgets).
+     * wake up with fresh RemoteViews automatically.
      */
-    fun prepareWidgetForSession(appWidgetId: Int): Int {
-        if (appWidgetId in nudgedWidgetIds) return appWidgetId
-        val resolvedId = rebindIfNonConfigurable(appWidgetId)
-        if (resolvedId == appWidgetId) {
-            nudgedWidgetIds.add(appWidgetId)
-            requestProviderUpdate(appWidgetId)
+    fun prepareWidgetForSession(appWidgetId: Int) {
+        if (!nudgedWidgetIds.add(appWidgetId)) return
+        controllerScope.launch {
+            val resolvedId = rebindIfNonConfigurable(appWidgetId)
+            if (resolvedId == appWidgetId) {
+                requestProviderUpdate(appWidgetId)
+            }
         }
-        return resolvedId
     }
 
     /**
@@ -537,12 +553,74 @@ class WidgetHostController(private val appContext: Context) {
      * their AppWidgetHostView so RemoteViewsService/RemoteViewsAdapter rebinds cleanly.
      */
     fun refreshWidget(appWidgetId: Int) {
+        controllerScope.launch {
+            refreshWidgetInternal(appWidgetId)
+        }
+    }
+
+    private suspend fun refreshWidgetInternal(appWidgetId: Int): Int {
         ensureListening()
         val reboundId = rebindIfNonConfigurable(appWidgetId)
         if (reboundId == appWidgetId) {
             requestProviderUpdate(appWidgetId)
             _refreshEpochs.update { map ->
                 map + (appWidgetId to ((map[appWidgetId] ?: 0) + 1))
+            }
+        }
+        return reboundId
+    }
+
+    fun canForceRefresh(appWidgetId: Int): Boolean {
+        val pkg = appWidgetManager.getAppWidgetInfo(appWidgetId)?.provider?.packageName
+            ?: getWidget(appWidgetId)?.providerPackage
+            ?: return false
+        return appContext.packageManager.getLaunchIntentForPackage(pkg) != null
+    }
+
+    /**
+     * One-click recovery for 3P widgets whose provider app (e.g., Wyze) fails to initialize its
+     * session/cache in the background after a fresh boot:
+     * 1. Launches the provider app in an adjacent Home Space window so it initializes in foreground.
+     * 2. Waits ~4.5s for app startup/session initialization.
+     * 3. Refreshes/silently rebinds the widget (triggering a system ACTION_APPWIDGET_UPDATE) and
+     *    brings the floating widget window back to focus.
+     */
+    fun forceRefreshWidget(
+        appWidgetId: Int,
+        onRefocusWidget: (Int) -> Unit = {}
+    ) {
+        if (appWidgetId in _forceRefreshingIds.value) return
+        val pkg = appWidgetManager.getAppWidgetInfo(appWidgetId)?.provider?.packageName
+            ?: getWidget(appWidgetId)?.providerPackage
+            ?: return
+        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(pkg)
+        if (launchIntent == null) {
+            refreshWidget(appWidgetId)
+            return
+        }
+
+        _forceRefreshingIds.update { it + appWidgetId }
+        controllerScope.launch {
+            var trackedId = appWidgetId
+            try {
+                Log.i(TAG, "Force-refreshing widget id=$appWidgetId: launching provider app $pkg")
+                launchIntent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+                )
+                appContext.startActivity(launchIntent)
+                delay(4500L)
+
+                val updatedId = refreshWidgetInternal(trackedId)
+                if (updatedId != trackedId) {
+                    _forceRefreshingIds.update { (it - trackedId) + updatedId }
+                    trackedId = updatedId
+                }
+                delay(250L)
+                onRefocusWidget(trackedId)
+            } catch (e: Exception) {
+                Log.e(TAG, "Force refresh failed for id=$trackedId ($pkg)", e)
+            } finally {
+                _forceRefreshingIds.update { it - trackedId }
             }
         }
     }

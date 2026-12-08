@@ -18,7 +18,7 @@ Android XR's Home Space lets you arrange 2D Android apps around your room, but i
 - **Remembers window size:** Resizing a floating widget dynamically updates responsive widget layouts (`updateAppWidgetSize`) and persists your preferred `width × height` for the next launch.
 - **Optical see-through mode:** Defaults to pure black (`#000000`), which emits zero light on additive micro-OLED XR optics (such as XReal Aura) so only the widget floats in mid-air. The subtle top-right `•••` pill auto-fades after 3 seconds of idle and lets you cycle per-widget backdrops (*See-Through Black*, *Subtle Glass*, *Dark Slate*), refresh, configure, or jump back to the manager.
 - **Searchable, app-grouped widget picker:** Browse installed widgets by app with icons, cell sizes, descriptions, and previews.
-- **Reliable collection/list widgets:** Creates fresh Activity-bound `AppWidgetHostView` instances per window, keeps `AppWidgetHost` listening across window focus changes, and supports on-demand + cold-start provider refresh nudges for lazy/frozen 3P widgets.
+- **Reliable collection/list widgets & Force Refresh:** Creates fresh Activity-bound `AppWidgetHostView` instances per window, keeps `AppWidgetHost` listening across window focus changes, silently rebinds non-configurable widgets on cold start/refresh, and includes a one-click **Force Refresh (`⚡`)** button that wakes the provider app briefly in Home Space before rebinding and refocusing the widget.
 
 ## Requirements
 

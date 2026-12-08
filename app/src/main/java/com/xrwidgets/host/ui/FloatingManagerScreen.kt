@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -76,6 +78,7 @@ fun FloatingManagerScreen(
     onOpenAllClosed: () -> Unit,
     onCloseWidget: (WidgetItem) -> Unit,
     onCloseAllOpen: () -> Unit,
+    onForceRefreshWidget: (WidgetItem) -> Unit,
     onConfigureWidget: (Int) -> Unit,
     statusBanner: String?,
     onDismissStatus: () -> Unit
@@ -83,6 +86,7 @@ fun FloatingManagerScreen(
     val widgets by controller.widgets.collectAsState()
     val settings by controller.settings.collectAsState()
     val floatingIds by controller.floatingWindowIds.collectAsState()
+    val forceRefreshingIds by controller.forceRefreshingIds.collectAsState()
 
     var showPicker by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -159,16 +163,19 @@ fun FloatingManagerScreen(
                 ) {
                     items(widgets, key = { it.appWidgetId }) { item ->
                         val isFloating = item.appWidgetId in floatingIds
+                        val isForceRefreshing = item.appWidgetId in forceRefreshingIds
                         FloatingWidgetRow(
                             controller = controller,
                             item = item,
                             isFloating = isFloating,
+                            isForceRefreshing = isForceRefreshing,
                             onOpenOrFocus = { onOpenWidget(item) },
                             onClose = { onCloseWidget(item) },
                             onToggleAutoOpen = {
                                 controller.setWidgetAutoOpen(item.appWidgetId, !item.autoOpen)
                             },
                             onRefresh = { controller.refreshWidget(item.appWidgetId) },
+                            onForceRefresh = { onForceRefreshWidget(item) },
                             onConfigure = { onConfigureWidget(item.appWidgetId) },
                             onRemove = { controller.removeWidget(item.appWidgetId) }
                         )
@@ -419,10 +426,12 @@ private fun FloatingWidgetRow(
     controller: WidgetHostController,
     item: WidgetItem,
     isFloating: Boolean,
+    isForceRefreshing: Boolean,
     onOpenOrFocus: () -> Unit,
     onClose: () -> Unit,
     onToggleAutoOpen: () -> Unit,
     onRefresh: () -> Unit,
+    onForceRefresh: () -> Unit,
     onConfigure: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -536,6 +545,28 @@ private fun FloatingWidgetRow(
                             tint = Color(0xFFCBD5E1),
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                    if (controller.canForceRefresh(item.appWidgetId)) {
+                        IconButton(
+                            onClick = onForceRefresh,
+                            enabled = !isForceRefreshing,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            if (isForceRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFFFBBF24)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = "Force refresh (wake app & rebind)",
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                     FilledTonalButton(
                         onClick = onOpenOrFocus,

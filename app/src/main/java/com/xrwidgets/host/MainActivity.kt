@@ -64,6 +64,11 @@ class MainActivity : ComponentActivity() {
                     onOpenAllClosed = { openAllClosedWidgets() },
                     onCloseWidget = { item -> controller.closeFloatingWindow(item.appWidgetId) },
                     onCloseAllOpen = { controller.closeAllFloatingWindows() },
+                    onForceRefreshWidget = { item ->
+                        controller.forceRefreshWidget(item.appWidgetId) { updatedId ->
+                            controller.getWidget(updatedId)?.let { openFloatingWidgetWindow(it) }
+                        }
+                    },
                     onConfigureWidget = { widgetId -> launchReconfigure(widgetId) },
                     statusBanner = statusBanner.value,
                     onDismissStatus = { statusBanner.value = null }
@@ -136,6 +141,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleAutomationIntent(intent: Intent?) {
+        val forceRefreshId = intent?.getIntExtra(EXTRA_FORCE_REFRESH_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+            ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        if (forceRefreshId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            Log.i(TAG, "Force-refreshing widget id=$forceRefreshId from intent extra")
+            controller.forceRefreshWidget(forceRefreshId) { updatedId ->
+                controller.getWidget(updatedId)?.let { openFloatingWidgetWindow(it) }
+            }
+        }
         if (intent?.getBooleanExtra(EXTRA_OPEN_ALL, false) == true) {
             openAllClosedWidgets()
         }
@@ -225,7 +238,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openFloatingWidgetWindow(item: WidgetItem) {
-        WidgetWindowActivity.launchWidget(this, item)
+        WidgetWindowActivity.launchWidget(
+            context = this,
+            item = item,
+            overrideDocumentUri = controller.getActiveDocumentUri(item.appWidgetId)
+        )
     }
 
     private fun clearPending() {
@@ -240,5 +257,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ADD_COMPONENT = "com.xrwidgets.host.EXTRA_ADD_COMPONENT"
         const val EXTRA_POP_OUT_ID = "com.xrwidgets.host.EXTRA_POP_OUT_ID"
         const val EXTRA_OPEN_ALL = "com.xrwidgets.host.EXTRA_OPEN_ALL"
+        const val EXTRA_FORCE_REFRESH_ID = "com.xrwidgets.host.EXTRA_FORCE_REFRESH_ID"
     }
 }
